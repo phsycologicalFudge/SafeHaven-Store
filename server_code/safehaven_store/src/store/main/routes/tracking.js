@@ -76,8 +76,28 @@ export const routes = [
       const gh = parseGitHubRepo(repoUrl);
       if (!gh) return badRequest("invalid_repo_url");
 
-      const name        = (body.name        || "").toString().trim() || gh.repo;
-      const packageName = (body.packageName || "").toString().trim() || `pending.${gh.owner}.${gh.repo}`;
+      const name         = (body.name        || "").toString().trim() || gh.repo;
+      const requestedPkg = (body.packageName || "").toString().trim();
+      const repoKey      = repoUrl.replace(/\/+$/, "").replace(/\.git$/i, "").replace(/\/+$/, "").toLowerCase();
+
+      const byRepo = (await env.api_control_db
+        .prepare(
+          `SELECT id, package_name FROM store_apps
+           WHERE lower(CASE WHEN lower(rtrim(repo_url, '/')) LIKE '%.git'
+                            THEN substr(rtrim(repo_url, '/'), 1, length(rtrim(repo_url, '/')) - 4)
+                            ELSE rtrim(repo_url, '/') END) = ?1`
+        )
+        .bind(repoKey)
+        .all()).results || [];
+
+      const listed      = byRepo.find((r) => !(r.package_name || "").startsWith("pending."));
+      const placeholder = byRepo.find((r) => (r.package_name || "").startsWith("pending."));
+
+      if (!requestedPkg && listed) {
+        return json({ error: "already_listed", appId: listed.id, packageName: listed.package_name }, 409);
+      }
+
+      const packageName = requestedPkg || placeholder?.package_name || `pending.${gh.owner}.${gh.repo}`;
 
       let release;
       try {
