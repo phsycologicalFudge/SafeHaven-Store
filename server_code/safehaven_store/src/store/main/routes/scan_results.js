@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 ColourSwift Ltd.
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { getStoreAppById, setAppSigningKeyHash, setAppImages, getSubmissionById, markSubmissionScanning, recordScanResult, rejectSubmission, REJECTION_REASONS, SUBMISSION_STATUS, APP_STATUS, setAppSigningFlag, getLiveSubmissionForRescan, recordRescanResult, getSubmissionByVersionCode, deleteSubmissionById } from "../db/index.js";
+import { getStoreAppById, getStoreAppByPackage, setAppStatus, setAppSigningKeyHash, setAppImages, getSubmissionById, markSubmissionScanning, recordScanResult, rejectSubmission, REJECTION_REASONS, SUBMISSION_STATUS, APP_STATUS, setAppSigningFlag, getLiveSubmissionForRescan, recordRescanResult, getSubmissionByVersionCode, deleteSubmissionById } from "../db/index.js";
 import { getIndex, applyAppEntryAndVersion, putImageObject, deleteStagingApk, putIndexWithChangelog } from "../storage/index.js";
 import { normaliseIcon } from "../../modules/images/icon_normalise.js";
 import { nowUnix, parseScreenshots, buildIndexAppEntry } from "../../helpers/store_helpers.js";
@@ -170,6 +170,63 @@ export const routes = [
         return json({ error: "invalid_status" }, 409);
       }
 
+      const observedPkg = (body.packageName || "").toString().trim();
+      const appForPkg   = await getStoreAppById(env, submission.app_id);
+      let finalPackageName = (appForPkg?.package_name || "").toString().trim();
+
+      if (appForPkg && observedPkg) {
+        const isPlaceholder = !finalPackageName || finalPackageName.startsWith("pending.");
+
+        if (isPlaceholder) {
+          const listed = await getStoreAppByPackage(env, observedPkg);
+          let renamed  = false;
+
+          if (!listed) {
+            try {
+              await env.api_control_db
+                .prepare("UPDATE store_apps SET package_name = ?2, updated_at = ?3 WHERE id = ?1")
+                .bind(appForPkg.id, observedPkg, nowUnix())
+                .run();
+              renamed = true;
+            } catch {}
+          }
+
+          if (!renamed) {
+            await rejectSubmission(
+              env,
+              submissionId,
+              listed ? REJECTION_REASONS.PACKAGE_ALREADY_LISTED : REJECTION_REASONS.PACKAGE_RENAME_FAILED,
+              null
+            );
+            await deleteStagingApk(env, submission.package_name, submission.version_code).catch(() => {});
+
+            const live = await env.api_control_db
+              .prepare("SELECT 1 FROM store_submissions WHERE app_id = ?1 AND status = 'live' LIMIT 1")
+              .bind(appForPkg.id)
+              .first();
+            if (!live) await setAppStatus(env, appForPkg.id, APP_STATUS.SUSPENDED);
+
+            return json({ ok: true, rejected: listed ? "package_already_listed" : "package_rename_failed" });
+          }
+
+          finalPackageName = observedPkg;
+        } else if (observedPkg !== finalPackageName) {
+          await rejectSubmission(
+            env,
+            submissionId,
+            REJECTION_REASONS.PACKAGE_NAME_MISMATCH,
+            null
+          );
+
+          return json({
+            ok: false,
+            error: "package_name_mismatch",
+            expectedPackageName: finalPackageName,
+            observedPackageName: observedPkg,
+          }, 409);
+        }
+      }
+
       await markSubmissionScanning(env, submissionId);
       await recordScanResult(env, submissionId, {
         passed:    !!body.passed,
@@ -287,44 +344,8 @@ export const routes = [
         }
       }
 
-      {
-        const observedPkg = (body.packageName || "").toString().trim();
-        const appForPkg   = await getStoreAppById(env, submission.app_id);
-
-        if (appForPkg) {
-          let finalPackageName = (appForPkg.package_name || "").toString().trim();
-
-          if (observedPkg) {
-            const isPlaceholder = !finalPackageName || finalPackageName.startsWith("pending.");
-
-            if (isPlaceholder) {
-              await env.api_control_db
-                .prepare("UPDATE store_apps SET package_name = ?2, updated_at = ?3 WHERE id = ?1")
-                .bind(appForPkg.id, observedPkg, nowUnix())
-                .run();
-
-              finalPackageName = observedPkg;
-            } else if (finalPackageName && observedPkg !== finalPackageName) {
-              await rejectSubmission(
-                env,
-                submissionId,
-                REJECTION_REASONS.PACKAGE_NAME_MISMATCH,
-                null
-              );
-
-              return json({
-                ok: false,
-                error: "package_name_mismatch",
-                expectedPackageName: finalPackageName,
-                observedPackageName: observedPkg,
-              }, 409);
-            }
-          }
-
-          if (finalPackageName) {
-            await saveScannerIcon(env, submission.app_id, finalPackageName, body);
-          }
-        }
+      if (finalPackageName) {
+        await saveScannerIcon(env, submission.app_id, finalPackageName, body);
       }
 
 
