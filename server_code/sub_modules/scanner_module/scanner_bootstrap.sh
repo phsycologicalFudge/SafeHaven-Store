@@ -5,54 +5,35 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS_DIR="$SCRIPT_DIR/scripts"
 HASH_SERVER_DIR="$SCRIPT_DIR/hash_server"
 ENGINE_DIR="$SCRIPT_DIR/optional_engine"
-VXTITANIUM_DATA_DIR="$ENGINE_DIR/data"
 VENV_DIR="$SCRIPT_DIR/.venv"
+EXTRACT_ICONS_PATH="/root/scripts/chenhuifeng-androidbinary/binary/extract-icons"
 SCANNER_PORT="8080"
 HASH_PORT="8081"
-PYTHON_BIN="python3"
 FORCE_RESCAN="${FORCE_RESCAN:-0}"
 WORKER_SECRET="fdroid-scraper-secret"
+SERVICES=(safehaven-hash safehaven-defs safehaven-scanner safehaven-fdroid safehaven-izzy)
 
 for arg in "$@"; do
   case "$arg" in
-    --force-rescan)
-      FORCE_RESCAN="1"
-      ;;
+    --force-rescan) FORCE_RESCAN="1" ;;
   esac
 done
-
-cd "$SCRIPT_DIR"
 
 apt-get update
 apt-get install -y python3 python3-venv python3-pip apksigner aapt2 \
   || apt-get install -y python3 python3-venv python3-pip android-sdk-build-tools
 
-APKSIGNER_PATH="$(command -v apksigner 2>/dev/null || true)"
-if [ -z "$APKSIGNER_PATH" ]; then
-  APKSIGNER_PATH="$(find /usr -name apksigner 2>/dev/null | head -n 1 || true)"
-fi
-if [ -z "$APKSIGNER_PATH" ]; then
-  echo "apksigner not found"
-  exit 1
-fi
+APKSIGNER_PATH="$(command -v apksigner || find /usr -name apksigner -print -quit)"
+[ -n "$APKSIGNER_PATH" ] || { echo "apksigner not found"; exit 1; }
 
-AAPT2_PATH="$(command -v aapt2 2>/dev/null || true)"
-if [ -z "$AAPT2_PATH" ]; then
-  AAPT2_PATH="$(find /usr -name aapt2 2>/dev/null | head -n 1 || true)"
-fi
-if [ -z "$AAPT2_PATH" ]; then
-  echo "aapt2 not found"
-  exit 1
-fi
+AAPT2_PATH="$(command -v aapt2 || find /usr -name aapt2 -print -quit)"
+[ -n "$AAPT2_PATH" ] || { echo "aapt2 not found"; exit 1; }
 
-if [ ! -d "$VENV_DIR" ]; then
-  "$PYTHON_BIN" -m venv "$VENV_DIR"
-fi
+chmod +x "$EXTRACT_ICONS_PATH"
 
-source "$VENV_DIR/bin/activate"
-
-pip install --upgrade pip
-pip install fastapi uvicorn httpx pydantic
+[ -d "$VENV_DIR" ] || python3 -m venv "$VENV_DIR"
+"$VENV_DIR/bin/pip" install --upgrade pip
+"$VENV_DIR/bin/pip" install fastapi uvicorn httpx pydantic
 
 cat > "$SCRIPT_DIR/.env" <<EOF
 CS_API_URL="https://api.colourswift.com"
@@ -61,7 +42,7 @@ POLL_INTERVAL="30"
 FORCE_RESCAN="$FORCE_RESCAN"
 APKSIGNER_BIN="$APKSIGNER_PATH"
 AAPT2_BIN="$AAPT2_PATH"
-EXTRACT_ICONS_BIN="/root/scripts/chenhuifeng-androidbinary/binary/extract-icons
+EXTRACT_ICONS_BIN="$EXTRACT_ICONS_PATH"
 ENGINE_ENABLED="1"
 VXTITANIUM_LIB_PATH="$ENGINE_DIR/lib/libcolourswift_av.so"
 VXTITANIUM_DEFS_PATH="$ENGINE_DIR/defs/defs.cs"
@@ -100,7 +81,7 @@ After=network.target
 Type=simple
 WorkingDirectory=$SCRIPTS_DIR
 Environment=DEFS_DIR=$ENGINE_DIR/defs
-Environment=DEFS_UPDATE_INTERVAL=86400
+Environment=DEFS_UPDATE_INTERVAL=18000
 Environment=PYTHONUNBUFFERED=1
 ExecStart=$VENV_DIR/bin/python3 defs_updater.py
 Restart=always
@@ -119,7 +100,7 @@ After=network.target safehaven-hash.service
 Type=simple
 WorkingDirectory=$SCRIPTS_DIR
 EnvironmentFile=$SCRIPT_DIR/.env
-ExecStart=$VENV_DIR/bin/uvicorn safehaven_scanner:app --host 0.0.0.0 --port $SCANNER_PORT --workers 1
+ExecStart=$VENV_DIR/bin/uvicorn safehaven_scanner:app --host 127.0.0.1 --port $SCANNER_PORT --workers 1
 Restart=always
 RestartSec=5
 
@@ -162,23 +143,6 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-
-systemctl enable safehaven-hash
-systemctl restart safehaven-hash
-systemctl status safehaven-hash --no-pager
-
-systemctl enable safehaven-defs
-systemctl restart safehaven-defs
-systemctl status safehaven-defs --no-pager
-
-systemctl enable safehaven-scanner
-systemctl restart safehaven-scanner
-systemctl status safehaven-scanner --no-pager
-
-systemctl enable safehaven-fdroid
-systemctl restart safehaven-fdroid
-systemctl status safehaven-fdroid --no-pager
-
-systemctl enable safehaven-izzy
-systemctl restart safehaven-izzy
-systemctl status safehaven-izzy --no-pager
+systemctl enable "${SERVICES[@]}"
+systemctl restart "${SERVICES[@]}"
+systemctl status "${SERVICES[@]}" --no-pager
