@@ -143,15 +143,20 @@ export const removeVersionFromApp = async (env, packageName, versionCode) => {
   const index = await getIndex(env);
   const app   = index.apps.find((a) => a.packageName === packageName);
   if (!app) return;
-  app.versions    = (app.versions ?? []).filter((v) => v.versionCode !== versionCode);
+  app.versions = (app.versions ?? []).filter((v) => v.versionCode !== versionCode);
+  if (!app.versions.length) {
+    index.apps = index.apps.filter((a) => a.packageName !== packageName);
+    await putIndexWithChangelog(env, index, { changedApps: [], removedPackageNames: [packageName] });
+    return;
+  }
   app.lastUpdated = nowUnix();
-  await putIndex(env, index);
+  await putIndexWithChangelog(env, index, { changedApps: [app] });
 };
 
 export const removeApp = async (env, packageName) => {
   const index = await getIndex(env);
   index.apps  = index.apps.filter((a) => a.packageName !== packageName);
-  await putIndex(env, index);
+  await putIndexWithChangelog(env, index, { changedApps: [], removedPackageNames: [packageName] });
 };
 
 export const updateAppRating = async (env, packageName, ratingSum, ratingCount) => {

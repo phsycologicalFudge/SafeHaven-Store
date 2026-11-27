@@ -32,6 +32,8 @@ EXTRACT_ICONS_BIN  = os.getenv("EXTRACT_ICONS_BIN", "extract-icons").strip()
 EXTRACT_ICONS_MEM  = 1024 * 1024 * 1024
 EXTRACT_ICONS_SECS = 20
 MAX_ICON_BYTES     = 2 * 1024 * 1024
+ANDROID_ABIS       = {"arm64-v8a", "armeabi-v7a", "armeabi", "x86", "x86_64", "mips", "mips64", "riscv64"}
+SUPPORTED_ABIS     = {"arm64-v8a", "armeabi-v7a"}
 
 app = FastAPI(title="SafeHaven Scanner")
 
@@ -96,6 +98,14 @@ def parse_manifest_info(badging: str) -> dict[str, Any]:
     return {}
 
 
+def native_abis(badging: str) -> list[str]:
+    abis: set[str] = set()
+    for line in badging.splitlines():
+        if line.startswith(("native-code:", "alt-native-code:")):
+            abis.update(re.findall(r"'([^']+)'", line))
+    return sorted(abis & ANDROID_ABIS)
+
+
 _RASTER_EXTS: dict[str, str] = {
     ".png":  "image/png",
     ".webp": "image/webp",
@@ -148,6 +158,7 @@ def extract_rendered_icon(apk_path: str) -> dict[str, str] | None:
             print(f"[scanner] extract-icons err: {exc}")
             return None
         if result.returncode != 0:
+            print(f"[scanner] extract-icons exited {result.returncode}")
             return None
         found = glob.glob(os.path.join(out_dir, "*_ic_launcher.png"))
         if not found:
@@ -186,6 +197,8 @@ def extract_best_signing_cert_hash(apk_path: str) -> str | None:
             text=True,
             timeout=10,
         )
+        if result.returncode != 0:
+            return None
         for line in result.stdout.splitlines():
             if "certificate SHA-256 digest:" in line:
                 parts = line.split(":", 1)
@@ -298,29 +311,44 @@ async def process_submission(submission: dict) -> None:
         badging     = read_badging(apk_path)
         signing_key = extract_best_signing_cert_hash(apk_path)
         manifest    = parse_manifest_info(badging)
-        icon        = extract_apk_icon(apk_path, badging)
+        abis        = native_abis(badging)
         scanned_at  = int(time.time())
 
-        print(f"[scanner] sha256={sha256} size={apk_size} signingKey={signing_key} manifest={manifest} for {submission_id}")
+        print(f"[scanner] sha256={sha256} size={apk_size} signingKey={signing_key} manifest={manifest} abis={abis} for {submission_id}")
 
-        if auto_tracked and stored_signing_hash and signing_key:
-            if signing_key != stored_signing_hash:
-                print(f"[scanner] signing mismatch for {submission_id}: stored={stored_signing_hash} got={signing_key}")
-                await post_scan_result(submission_id, {
-                    "passed":         False,
-                    "detail":         {
-                        "verdict":         "signing_key_changed",
-                        "storedKeyHash":   stored_signing_hash,
-                        "observedKeyHash": signing_key,
-                        "matches":         [],
-                    },
-                    "apkSha256":      sha256,
-                    "apkSize":        apk_size,
-                    "scannedAt":      scanned_at,
-                    "signingKeyHash": signing_key,
-                })
-                return
+        base: dict[str, Any] = {
+            "apkSha256": sha256,
+            "apkSize":   apk_size,
+            "scannedAt": scanned_at,
+        }
+        if signing_key:
+            base["signingKeyHash"] = signing_key
+        if manifest.get("packageName"):
+            base["packageName"] = manifest["packageName"]
+        if manifest.get("versionCode") is not None:
+            base["manifestVersionCode"] = manifest["versionCode"]
+        if manifest.get("versionName"):
+            base["manifestVersionName"] = manifest["versionName"]
 
+        rejection: dict[str, Any] | None = None
+        if abis and not SUPPORTED_ABIS.intersection(abis):
+            rejection = {"verdict": "wrong_abi_build", "abis": abis, "matches": []}
+        elif not signing_key:
+            rejection = {"verdict": "signature_invalid", "matches": []}
+        elif stored_signing_hash and signing_key != stored_signing_hash:
+            rejection = {
+                "verdict":         "signing_key_changed",
+                "storedKeyHash":   stored_signing_hash,
+                "observedKeyHash": signing_key,
+                "matches":         [],
+            }
+
+        if rejection:
+            print(f"[scanner] {rejection['verdict']} for {submission_id}")
+            await post_scan_result(submission_id, {**base, "passed": False, "detail": rejection})
+            return
+
+        icon           = extract_apk_icon(apk_path, badging)
         hash_result    = await check_hashes([sha256])
         engine_result  = await run_engine_scan(apk_path)
 
@@ -331,23 +359,9 @@ async def process_submission(submission: dict) -> None:
 
     print(f"[scanner] hashVerdict={hash_verdict} engineVerdict={engine_verdict} passed={passed} for {submission_id}")
 
-    payload: dict[str, Any] = {
-        "passed":    passed,
-        "detail":    hash_result,
-        "apkSha256": sha256,
-        "apkSize":   apk_size,
-        "scannedAt": scanned_at,
-    }
+    payload: dict[str, Any] = {**base, "passed": passed, "detail": hash_result}
     if engine_result is not None:
         payload["engineResult"] = engine_result
-    if signing_key:
-        payload["signingKeyHash"] = signing_key
-    if manifest.get("packageName"):
-        payload["packageName"] = manifest["packageName"]
-    if manifest.get("versionCode") is not None:
-        payload["manifestVersionCode"] = manifest["versionCode"]
-    if manifest.get("versionName"):
-        payload["manifestVersionName"] = manifest["versionName"]
     if icon:
         payload["iconBase64"] = icon["iconBase64"]
         payload["iconContentType"] = icon["iconContentType"]

@@ -20,6 +20,8 @@ export const REJECTION_REASONS = {
   PACKAGE_NAME_MISMATCH:   "package_name_mismatch",
   PACKAGE_ALREADY_LISTED:  "package_already_listed",
   PACKAGE_RENAME_FAILED:   "package_rename_failed",
+  RESCAN_FLAGGED:          "rescan_flagged",
+  WRONG_ABI_BUILD:         "wrong_abi_build",
   DUPLICATE_APK_SHA256:    "duplicate_apk_sha256",
   DUPLICATE_VERSION_CODE:  "duplicate_version_code",
   RETRY_COOLDOWN:          "retry_cooldown",

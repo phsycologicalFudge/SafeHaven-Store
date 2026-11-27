@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { getStoreAppById, getStoreAppByPackage, setAppStatus, setAppSigningKeyHash, setAppImages, getSubmissionById, markSubmissionScanning, recordScanResult, rejectSubmission, REJECTION_REASONS, SUBMISSION_STATUS, APP_STATUS, setAppSigningFlag, getLiveSubmissionForRescan, recordRescanResult, getSubmissionByVersionCode, deleteSubmissionById } from "../db/index.js";
-import { getIndex, applyAppEntryAndVersion, putImageObject, deleteStagingApk, putIndexWithChangelog } from "../storage/index.js";
+import { getIndex, applyAppEntryAndVersion, putImageObject, deleteStagingApk, putIndexWithChangelog, removeVersionFromApp } from "../storage/index.js";
 import { normaliseIcon } from "../../modules/images/icon_normalise.js";
 import { nowUnix, parseScreenshots, buildIndexAppEntry } from "../../helpers/store_helpers.js";
 import { json, readJson, unauthorized, badRequest, notFound, isScannerAuth } from "../http/responses.js";
@@ -107,6 +107,12 @@ export const routes = [
         apkSize:   body.apkSize   || null,
         scannedAt: body.scannedAt || null,
       });
+
+      if (!body.passed) {
+        await rejectSubmission(env, submission.id, REJECTION_REASONS.RESCAN_FLAGGED, null);
+        await removeVersionFromApp(env, packageName, submission.version_code);
+        return json({ ok: true, delisted: true });
+      }
 
       const app = await getStoreAppById(env, submission.app_id);
 
@@ -234,6 +240,11 @@ export const routes = [
         apkSha256: body.apkSha256 || null,
         apkSize:   body.apkSize   || null,
       });
+
+      if (!body.passed && (body.detail || {}).verdict === "wrong_abi_build") {
+        await rejectSubmission(env, submissionId, REJECTION_REASONS.WRONG_ABI_BUILD, null);
+        return json({ ok: true, rejected: "wrong_abi_build" });
+      }
 
       if (body.signingKeyHash) {
         const app = await getStoreAppById(env, submission.app_id);
