@@ -61,6 +61,7 @@ POLL_INTERVAL="30"
 FORCE_RESCAN="$FORCE_RESCAN"
 APKSIGNER_BIN="$APKSIGNER_PATH"
 AAPT2_BIN="$AAPT2_PATH"
+EXTRACT_ICONS_BIN="/root/scripts/chenhuifeng-androidbinary/binary/extract-icons
 ENGINE_ENABLED="1"
 VXTITANIUM_LIB_PATH="$ENGINE_DIR/lib/libcolourswift_av.so"
 VXTITANIUM_DEFS_PATH="$ENGINE_DIR/defs/defs.cs"
