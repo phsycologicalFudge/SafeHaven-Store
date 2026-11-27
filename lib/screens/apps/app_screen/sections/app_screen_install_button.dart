@@ -126,6 +126,7 @@ class _AppScreenInstallButtonState extends State<AppScreenInstallButton>
   }
 
   Future<void> _uninstall() async {
+    if (InstallSync.cachedCheck[_pkg]?.canUninstall != true) return;
     try {
       await ApkInstallService.instance.uninstallApp(packageName: _pkg);
 
@@ -277,7 +278,7 @@ class _AppScreenInstallButtonState extends State<AppScreenInstallButton>
         final isPreparing = InstallSync.preparing[_pkg]!.value;
         final isChecking = InstallSync.isChecking[_pkg]!.value;
         final check = InstallSync.cachedCheck[_pkg];
-        final isInstalled = check?.installed ?? false;
+        final canUninstall = check?.canUninstall ?? false;
 
         final primaryEnabled = _hasVersion && !isInstalling && !isChecking;
         final height = widget.compact ? 36.0 : 52.0;
@@ -385,7 +386,7 @@ class _AppScreenInstallButtonState extends State<AppScreenInstallButton>
                 ),
               ),
             ),
-            if (isInstalled && !isInstalling && !widget.compact) ...[
+            if (canUninstall && !isInstalling && !widget.compact) ...[
               const SizedBox(width: 10),
               _InstallIconButton(
                 icon: Icons.delete_outline_rounded,

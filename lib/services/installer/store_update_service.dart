@@ -33,6 +33,7 @@ class StoreUpdateCheck {
   bool get canUpdate => status == StoreUpdateStatus.updateAvailable;
   bool get updateBlocked => canUpdate && hasConfirmedSignatureMismatch;
   bool get updatable => canUpdate && !hasConfirmedSignatureMismatch;
+  bool get canUninstall => installed && signatureMismatch == false;
   bool get isCurrent => status == StoreUpdateStatus.current;
   bool get isInstalledNewerThanStore => status == StoreUpdateStatus.installedNewerThanStore;
   int get installedVersionCode => installedState.versionCode;
