@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { getStoreAppByPackage, getStoreAppById, getStoreAppsByDeveloper, createStoreApp, setAppRepoVerified, setAppCategory, setAppImages, getSubmissionsByApp, APP_STATUS, setAppClaimed } from "../db/index.js";
-import { addOrUpdateApp, getPresignedImageUploadUrl, imageKey, IMAGE_SLOTS, CATEGORIES } from "../storage/index.js";
+import { addOrUpdateApp, getPresignedImageUploadUrl, imageKey, publicImageUrl, IMAGE_SLOTS, CATEGORIES } from "../storage/index.js";
 import { uploadImageFromBuffer } from "../../modules/images/image_upload.js";
 import { nowUnix, normalizeStoreText, parseScreenshots, buildIndexAppEntry, COMMUNITY_DEVELOPER_ID } from "../../helpers/store_helpers.js";
 import { json, readJson, unauthorized, forbidden, badRequest, notFound } from "../http/responses.js";
@@ -83,7 +83,9 @@ export const routes = [
       if (!app) return notFound();
       if (app.developer_id !== me.id && !me.admin) return forbidden();
       const submissions = await getSubmissionsByApp(env, appId);
-      return json({ app, submissions });
+      const v = Number(app.image_version || 0);
+      const screenshotUrls = parseScreenshots(app.screenshots_json).map((k) => `${publicImageUrl(env, k)}?v=${v}`);
+      return json({ app, submissions, screenshotUrls });
     },
   },
   {
